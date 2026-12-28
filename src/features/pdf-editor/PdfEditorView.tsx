@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useState } from "react";
-import { api, dialogs, formatBytes, OpenedPdf, PageSearchMatch } from "../../shared/api";
+import {
+  api,
+  dialogs,
+  formatBytes,
+  FormFieldInfo,
+  FormFieldKind,
+  OpenedPdf,
+  PageObjectInfo,
+  PageSearchMatch,
+} from "../../shared/api";
 
 interface PdfEditorViewProps {
   incomingPdf: { path: string; seq: number } | null;
@@ -22,6 +31,15 @@ export default function PdfEditorView({ incomingPdf }: PdfEditorViewProps) {
   const [metaAuthor, setMetaAuthor] = useState("");
   const [pdfPassword, setPdfPassword] = useState("");
   const [ocrLang, setOcrLang] = useState("rus+eng");
+  const [formFields, setFormFields] = useState<FormFieldInfo[]>([]);
+  const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [newFieldName, setNewFieldName] = useState("");
+  const [newFieldKind, setNewFieldKind] = useState<FormFieldKind>("text");
+  const [findText, setFindText] = useState("");
+  const [replaceText, setReplaceText] = useState("");
+  const [pageObjects, setPageObjects] = useState<PageObjectInfo[]>([]);
+  const [selectedObj, setSelectedObj] = useState<PageObjectInfo | null>(null);
+  const [objReplacement, setObjReplacement] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,6 +65,20 @@ export default function PdfEditorView({ incomingPdf }: PdfEditorViewProps) {
       setSearchResults([]);
       setMetaTitle(opened.meta.title ?? "");
       setMetaAuthor(opened.meta.author ?? "");
+      setPageObjects([]);
+      setSelectedObj(null);
+      api
+        .pdfListFormFields(path)
+        .then((fields) => {
+          setFormFields(fields);
+          const initVals: Record<string, string> = {};
+          for (const f of fields) initVals[f.name] = f.value;
+          setFormValues(initVals);
+        })
+        .catch(() => {
+          setFormFields([]);
+          setFormValues({});
+        });
       setRenderRev((r) => r + 1);
     } catch (e) {
       setErrorMsg(String(e));
@@ -319,6 +351,108 @@ export default function PdfEditorView({ incomingPdf }: PdfEditorViewProps) {
     }
   };
 
+  const handleSaveFormValues = async () => {
+    if (!doc || formFields.length === 0) return;
+    const out = await dialogs.savePdf("form_filled.pdf");
+    if (!out) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const updated = await api.pdfFillFormFields(doc.meta.path, out, formValues);
+      setStatusMsg(`Заполнено полей формы: ${updated} → ${out}`);
+      await openPath(out);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleAddFormField = async () => {
+    if (!doc || !newFieldName.trim()) return;
+    const out = await dialogs.savePdf("with_field.pdf");
+    if (!out) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await api.pdfAddFormField(doc.meta.path, out, {
+        page_1based: pageOrder[selectedPos],
+        name: newFieldName.trim(),
+        kind: newFieldKind,
+        default_value: newFieldKind === "checkbox" ? "Off" : "",
+        x_ratio: 0.1,
+        y_ratio: 0.75,
+        width_ratio: newFieldKind === "checkbox" ? 0.04 : 0.35,
+        height_ratio: 0.045,
+      });
+      setNewFieldName("");
+      setStatusMsg(`Поле формы «${newFieldName.trim()}» добавлено → ${out}`);
+      await openPath(out);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleReplaceTextDirect = async () => {
+    if (!doc || !findText) return;
+    const out = await dialogs.savePdf("text_replaced.pdf");
+    if (!out) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const count = await api.pdfReplaceText(doc.meta.path, out, null, findText, replaceText);
+      setStatusMsg(`Прямых замен в PDF: ${count} → ${out}`);
+      await openPath(out);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleInspectObjects = async () => {
+    if (!doc) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const objs = await api.pdfInspectPageObjects(doc.meta.path, pageOrder[selectedPos]);
+      setPageObjects(objs);
+      setSelectedObj(null);
+      setStatusMsg(`Обнаружено объектов на стр. ${pageOrder[selectedPos]}: ${objs.length}`);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleRedactSelected = async () => {
+    if (!doc || !selectedObj) return;
+    const out = await dialogs.savePdf("block_edited.pdf");
+    if (!out) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await api.pdfRedactAndReplace(doc.meta.path, out, {
+        page_1based: pageOrder[selectedPos],
+        x_ratio: selectedObj.x_ratio,
+        y_ratio: selectedObj.y_ratio,
+        width_ratio: selectedObj.width_ratio,
+        height_ratio: selectedObj.height_ratio,
+        replacement_text: objReplacement,
+        font_size: 13,
+      });
+      setStatusMsg(`Блок на стр. ${pageOrder[selectedPos]} отредактирован → ${out}`);
+      await openPath(out);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleExportImages = async () => {
     if (!doc) return;
     const folder = await dialogs.pickFolder();
@@ -565,6 +699,96 @@ export default function PdfEditorView({ incomingPdf }: PdfEditorViewProps) {
                   + Картинка/Подпись
                 </button>
               </div>
+            </div>
+
+            <div className="inspector-block">
+              <strong>Прямое редактирование PDF</strong>
+              <input
+                value={findText}
+                onChange={(e) => setFindText(e.target.value)}
+                placeholder="Найти текст в PDF…"
+              />
+              <input
+                value={replaceText}
+                onChange={(e) => setReplaceText(e.target.value)}
+                placeholder="Заменить на…"
+              />
+              <button className="full-btn" onClick={handleReplaceTextDirect} disabled={busy || !findText}>
+                Найти и заменить в PDF…
+              </button>
+              <button className="full-btn" onClick={handleInspectObjects} disabled={busy}>
+                Объекты на странице (PDFium)
+              </button>
+              {pageObjects.length > 0 && (
+                <div className="search-hits">
+                  {pageObjects.slice(0, 20).map((obj) => (
+                    <button
+                      key={obj.index}
+                      className={`hit-item ${selectedObj?.index === obj.index ? "active" : ""}`}
+                      onClick={() => {
+                        setSelectedObj(obj);
+                        setObjReplacement(obj.text ?? "");
+                      }}
+                    >
+                      <strong>{obj.kind === "text" ? "Текст" : "Изображение"}</strong>
+                      <span className="small muted">{obj.text ?? `Объект #${obj.index}`}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {selectedObj && (
+                <div className="stack">
+                  <input
+                    value={objReplacement}
+                    onChange={(e) => setObjReplacement(e.target.value)}
+                    placeholder="Новый текст для выбранной области"
+                  />
+                  <button className="primary full-btn" onClick={handleRedactSelected} disabled={busy}>
+                    Заменить выбранную область…
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="inspector-block">
+              <strong>Формы PDF (AcroForms)</strong>
+              {formFields.length > 0 ? (
+                <>
+                  {formFields.map((f) => (
+                    <label key={f.name}>
+                      {f.name} ({f.kind})
+                      <input
+                        value={formValues[f.name] ?? ""}
+                        onChange={(e) =>
+                          setFormValues((prev) => ({ ...prev, [f.name]: e.target.value }))
+                        }
+                      />
+                    </label>
+                  ))}
+                  <button className="primary full-btn" onClick={handleSaveFormValues} disabled={busy}>
+                    Сохранить заполненную форму…
+                  </button>
+                </>
+              ) : (
+                <span className="small muted">Полей формы не найдено — можно создать новое:</span>
+              )}
+              <div className="inline-form">
+                <input
+                  value={newFieldName}
+                  onChange={(e) => setNewFieldName(e.target.value)}
+                  placeholder="Имя нового поля"
+                />
+                <select
+                  value={newFieldKind}
+                  onChange={(e) => setNewFieldKind(e.target.value as FormFieldKind)}
+                >
+                  <option value="text">Текст</option>
+                  <option value="checkbox">Чекбокс</option>
+                </select>
+              </div>
+              <button className="full-btn" onClick={handleAddFormField} disabled={busy || !newFieldName.trim()}>
+                + Добавить поле на стр. {pageOrder[selectedPos]}…
+              </button>
             </div>
 
             <div className="inspector-block">

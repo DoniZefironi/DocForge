@@ -1,4 +1,5 @@
 use crate::cache::{CacheKey, CacheStats, PageRenderCache};
+use crate::direct_edit::PageObjectInfo;
 use docforge_core::{DocForgeError, FormatId, Result};
 use docforge_tools::{ExternalToolKind, ToolRegistry};
 use image::ImageFormat;
@@ -140,6 +141,57 @@ impl PdfEngine {
         }
 
         Ok(matches)
+    }
+
+    /// Инспектирует текстовые и графические объекты на странице через объектное API PDFium.
+    pub fn inspect_page_objects(&self, path: &Path, page_1based: u32) -> Result<Vec<PageObjectInfo>> {
+        let pdfium = self.bind_pdfium()?;
+        let doc = pdfium
+            .load_pdf_from_file(path, None)
+            .map_err(|e| DocForgeError::PdfEngine(format!("Не удалось открыть PDF через PDFium: {e}")))?;
+
+        let idx = page_1based
+            .checked_sub(1)
+            .and_then(|v| u16::try_from(v).ok())
+            .ok_or_else(|| DocForgeError::InvalidArgument(format!("Некорректный номер страницы: {page_1based}")))?;
+
+        let page = doc
+            .pages()
+            .get(idx)
+            .map_err(|e| DocForgeError::PdfEngine(format!("Страница {page_1based} не найдена: {e}")))?;
+
+        let pw = page.width().value.max(1.0);
+        let ph = page.height().value.max(1.0);
+        let mut out = Vec::new();
+
+        for (i, obj) in page.objects().iter().enumerate() {
+            let Ok(bounds) = obj.bounds() else {
+                continue;
+            };
+            let (kind, text) = if let Some(t) = obj.as_text_object() {
+                let txt = t.text();
+                if txt.trim().is_empty() {
+                    continue;
+                }
+                ("text".to_string(), Some(txt))
+            } else if obj.as_image_object().is_some() {
+                ("image".to_string(), None)
+            } else {
+                continue;
+            };
+
+            out.push(PageObjectInfo {
+                index: i,
+                kind,
+                text,
+                x_ratio: (bounds.left().value / pw).clamp(0.0, 1.0),
+                y_ratio: (bounds.bottom().value / ph).clamp(0.0, 1.0),
+                width_ratio: ((bounds.right().value - bounds.left().value).abs() / pw).clamp(0.01, 1.0),
+                height_ratio: ((bounds.top().value - bounds.bottom().value).abs() / ph).clamp(0.01, 1.0),
+            });
+        }
+
+        Ok(out)
     }
 
     /// Экспортирует страницы PDF в изображения (PNG/JPG/WEBP).

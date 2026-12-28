@@ -42,6 +42,74 @@ export interface ConversionPreset {
   options: ConversionOptions;
 }
 
+export type FormFieldKind = "text" | "checkbox" | "choice" | "other";
+
+export interface FormFieldInfo {
+  name: string;
+  kind: FormFieldKind;
+  value: string;
+}
+
+export interface NewFormFieldSpec {
+  page_1based: number;
+  name: string;
+  kind: FormFieldKind;
+  default_value: string;
+  x_ratio: number;
+  y_ratio: number;
+  width_ratio: number;
+  height_ratio: number;
+}
+
+export interface PageObjectInfo {
+  index: number;
+  kind: string;
+  text: string | null;
+  x_ratio: number;
+  y_ratio: number;
+  width_ratio: number;
+  height_ratio: number;
+}
+
+export interface RedactReplaceSpec {
+  page_1based: number;
+  x_ratio: number;
+  y_ratio: number;
+  width_ratio: number;
+  height_ratio: number;
+  replacement_text: string;
+  font_size: number;
+}
+
+export type PipelineStep =
+  | { kind: "merge_pdfs" }
+  | { kind: "rotate_pages"; delta_degrees: number }
+  | { kind: "watermark_text"; text: string; font_size: number }
+  | { kind: "ocr_searchable"; lang: string; render_width: number }
+  | { kind: "compress_pdf" }
+  | { kind: "encrypt_pdf"; user_password: string }
+  | { kind: "convert_to"; target_format: FormatId };
+
+export interface PipelineTemplate {
+  id: string;
+  name: string;
+  description: string;
+  steps: PipelineStep[];
+}
+
+export interface PipelineStepLog {
+  step_index: number;
+  label: string;
+  duration_ms: number;
+  details: string;
+}
+
+export interface PipelineReport {
+  output_path: string;
+  final_size_bytes: number;
+  steps_log: PipelineStepLog[];
+}
+
 export interface ToolInfo {
   kind: "pdfium" | "qpdf" | "libre_office" | "tesseract" | "pandoc";
   display_name: string;
@@ -162,11 +230,30 @@ export const api = {
   detectTools: () => invoke<ToolInfo[]>("detect_tools"),
   listFormats: () => invoke<FormatId[]>("list_formats"),
   listPresets: () => invoke<ConversionPreset[]>("list_presets"),
+  listPipelineTemplates: () => invoke<PipelineTemplate[]>("list_pipeline_templates"),
   planConversion: (from: FormatId, to: FormatId) =>
     invoke<ConversionPlan>("plan_conversion", { from, to }),
   inspectPdf: (path: string) => invoke<OpenedPdf>("inspect_pdf", { path }),
   searchPdfText: (path: string, query: string) =>
     invoke<PageSearchMatch[]>("search_pdf_text", { path, query }),
+  pdfListFormFields: (path: string) => invoke<FormFieldInfo[]>("pdf_list_form_fields", { path }),
+  pdfFillFormFields: (input: string, output: string, values: Record<string, string>) =>
+    invoke<number>("pdf_fill_form_fields", { input, output, values }),
+  pdfAddFormField: (input: string, output: string, spec: NewFormFieldSpec) =>
+    invoke<void>("pdf_add_form_field", { input, output, spec }),
+  pdfInspectPageObjects: (path: string, page1Based: number) =>
+    invoke<PageObjectInfo[]>("pdf_inspect_page_objects", { path, page1based: page1Based }),
+  pdfReplaceText: (
+    input: string,
+    output: string,
+    page1Based: number | null,
+    find: string,
+    replace: string
+  ) => invoke<number>("pdf_replace_text", { input, output, page1based: page1Based, find, replace }),
+  pdfRedactAndReplace: (input: string, output: string, spec: RedactReplaceSpec) =>
+    invoke<void>("pdf_redact_and_replace", { input, output, spec }),
+  executePipeline: (inputs: string[], output: string, steps: PipelineStep[]) =>
+    invoke<PipelineReport>("execute_pipeline", { inputs, output, steps }),
   pdfMerge: (inputs: string[], output: string) =>
     invoke<number>("pdf_merge", { inputs, output }),
   pdfReorderOrExtract: (input: string, output: string, pages: number[]) =>

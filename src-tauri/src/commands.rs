@@ -1,19 +1,22 @@
 use crate::{AppState, LaunchPayload};
 use docforge_convert::{
     expand_input_paths, ocr_pdf_to_searchable_pdf, ocr_pdf_to_text_or_docx, run_batch_conversion,
-    BatchItemResult, ConversionPlan,
+    run_pipeline, BatchItemResult, ConversionPlan, PipelineReport, PipelineStep, PipelineTemplate,
 };
 use docforge_core::{ConversionOptions, ConversionPreset, FormatId, JobId, JobSnapshot};
 use docforge_pdf::{
-    apply_image_overlay, apply_text_overlay, compress_pdf, decrypt_pdf, encrypt_pdf, images_to_pdf,
-    merge_pdfs, reorder_or_extract_pages, rotate_pages, update_metadata, CacheStats,
-    CompressResult, ImageOverlaySpec, PageSearchMatch, PdfDocumentMeta, PdfEngine,
-    PdfMetadataPatch, TextOverlaySpec,
+    add_form_field, apply_image_overlay, apply_text_overlay, compress_pdf, decrypt_pdf,
+    encrypt_pdf, fill_form_fields, images_to_pdf, list_form_fields, merge_pdfs,
+    redact_and_replace_box, reorder_or_extract_pages, replace_pdf_text, rotate_pages,
+    update_metadata, CacheStats, CompressResult, FormFieldInfo, ImageOverlaySpec, NewFormFieldSpec,
+    PageObjectInfo, PageSearchMatch, PdfDocumentMeta, PdfEngine, PdfMetadataPatch,
+    RedactReplaceSpec, TextOverlaySpec,
 };
 use docforge_tools::{
     is_context_menu_registered, register_context_menu, unregister_context_menu, ToolInfo,
 };
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Instant;
 use tauri::{AppHandle, Emitter, State};
@@ -58,6 +61,104 @@ pub fn list_formats() -> Vec<FormatId> {
 #[tauri::command]
 pub fn list_presets() -> Vec<ConversionPreset> {
     ConversionPreset::builtins()
+}
+
+#[tauri::command]
+pub fn list_pipeline_templates() -> Vec<PipelineTemplate> {
+    PipelineTemplate::builtins()
+}
+
+#[tauri::command]
+pub fn pdf_list_form_fields(path: String) -> Result<Vec<FormFieldInfo>, String> {
+    list_form_fields(&PathBuf::from(path)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn pdf_fill_form_fields(
+    input: String,
+    output: String,
+    values: HashMap<String, String>,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let out_pb = PathBuf::from(&output);
+    let updated =
+        fill_form_fields(&PathBuf::from(input), &out_pb, &values).map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(updated)
+}
+
+#[tauri::command]
+pub fn pdf_add_form_field(
+    input: String,
+    output: String,
+    spec: NewFormFieldSpec,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let out_pb = PathBuf::from(&output);
+    add_form_field(&PathBuf::from(input), &out_pb, &spec).map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pdf_inspect_page_objects(
+    path: String,
+    page_1based: u32,
+    state: State<'_, AppState>,
+) -> Result<Vec<PageObjectInfo>, String> {
+    state
+        .pdf
+        .inspect_page_objects(&PathBuf::from(path), page_1based)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn pdf_replace_text(
+    input: String,
+    output: String,
+    page_1based: Option<u32>,
+    find: String,
+    replace: String,
+    state: State<'_, AppState>,
+) -> Result<usize, String> {
+    let out_pb = PathBuf::from(&output);
+    let count = replace_pdf_text(&PathBuf::from(input), &out_pb, page_1based, &find, &replace)
+        .map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn pdf_redact_and_replace(
+    input: String,
+    output: String,
+    spec: RedactReplaceSpec,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let out_pb = PathBuf::from(&output);
+    redact_and_replace_box(&PathBuf::from(input), &out_pb, &spec).map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn execute_pipeline(
+    inputs: Vec<String>,
+    output: String,
+    steps: Vec<PipelineStep>,
+    state: State<'_, AppState>,
+) -> Result<PipelineReport, String> {
+    let paths: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
+    run_pipeline(
+        &paths,
+        &PathBuf::from(output),
+        &steps,
+        &state.converter,
+        &state.tools,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

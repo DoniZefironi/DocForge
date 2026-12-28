@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import PdfEditorView from "./features/pdf-editor/PdfEditorView";
 import ConverterView from "./features/converter/ConverterView";
+import PipelineView from "./features/pipeline/PipelineView";
 import EnginesView from "./features/settings/EnginesView";
 import { api, LaunchPayload } from "./shared/api";
 
-type Tab = "editor" | "converter" | "engines";
+type Tab = "editor" | "converter" | "pipeline" | "engines";
 
 export default function App() {
   const [tab, setTab] = useState<Tab>("editor");
@@ -93,7 +94,7 @@ export default function App() {
         <div className="brand">
           <span className="logo-dot" />
           <strong>DocForge</strong>
-          <span className="badge">v0.2</span>
+          <span className="badge">v0.3</span>
         </div>
         <nav className="tabs">
           <button className={tab === "editor" ? "active" : ""} onClick={() => setTab("editor")}>
@@ -104,6 +105,9 @@ export default function App() {
             onClick={() => setTab("converter")}
           >
             Пакетный конвертер
+          </button>
+          <button className={tab === "pipeline" ? "active" : ""} onClick={() => setTab("pipeline")}>
+            Конвейеры
           </button>
           <button className={tab === "engines" ? "active" : ""} onClick={() => setTab("engines")}>
             Движки и настройки
@@ -120,6 +124,9 @@ export default function App() {
         </div>
         <div style={{ display: tab === "converter" ? "block" : "none" }}>
           <ConverterView incomingBatch={incomingBatch} />
+        </div>
+        <div style={{ display: tab === "pipeline" ? "block" : "none" }}>
+          <PipelineView />
         </div>
         {tab === "engines" && <EnginesView />}
       </main>
