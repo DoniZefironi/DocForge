@@ -29,3 +29,4 @@ lopdf = "0.35"
 pdfium-render = "0.8"
 pulldown-cmark = "0.12"
 dirs = "5"
+zip = { version = "2", default-features = false, features = ["deflate"] }

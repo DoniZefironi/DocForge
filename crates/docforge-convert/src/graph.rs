@@ -1,4 +1,4 @@
-use crate::converters::{image_converter, libreoffice, markdown};
+use crate::converters::{docx_native, image_converter, libreoffice, markdown, pdf_native};
 use docforge_core::{DocForgeError, FormatId, Result};
 use docforge_tools::{ExternalToolKind, ToolRegistry};
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,16 @@ use tokio_util::sync::CancellationToken;
 #[serde(rename_all = "snake_case")]
 pub enum ConverterId {
     NativeImage,
+    NativeImageToPdf,
+    PdfiumToImage,
+    PdfiumToText,
+    PdfiumToMd,
+    PdfiumToHtml,
+    PdfiumToDocx,
+    NativeDocxToText,
+    NativeDocxToMd,
+    NativeDocxToHtml,
+    NativeTextToDocx,
     NativeMarkdownToHtml,
     NativeTextToHtml,
     LibreOffice,
@@ -59,6 +69,8 @@ impl ConverterEngine {
     pub fn new() -> Self {
         let mut edges = Vec::new();
         edges.extend(image_converter::edges());
+        edges.extend(pdf_native::edges());
+        edges.extend(docx_native::edges());
         edges.extend(markdown::edges());
         edges.extend(libreoffice::edges());
         Self { edges }
@@ -155,6 +167,36 @@ impl ConverterEngine {
             match step.converter {
                 ConverterId::NativeImage => {
                     image_converter::convert(&current_path, &step_output, step.to)?;
+                }
+                ConverterId::NativeImageToPdf => {
+                    pdf_native::convert_image_to_pdf(&current_path, &step_output)?;
+                }
+                ConverterId::PdfiumToImage => {
+                    pdf_native::convert_pdf_to_image(&current_path, &step_output, step.to, tools)?;
+                }
+                ConverterId::PdfiumToText => {
+                    pdf_native::convert_pdf_to_txt(&current_path, &step_output, tools)?;
+                }
+                ConverterId::PdfiumToMd => {
+                    pdf_native::convert_pdf_to_md(&current_path, &step_output, tools)?;
+                }
+                ConverterId::PdfiumToHtml => {
+                    pdf_native::convert_pdf_to_html(&current_path, &step_output, tools)?;
+                }
+                ConverterId::PdfiumToDocx => {
+                    pdf_native::convert_pdf_to_docx(&current_path, &step_output, tools)?;
+                }
+                ConverterId::NativeDocxToText => {
+                    docx_native::convert_docx_to_txt(&current_path, &step_output)?;
+                }
+                ConverterId::NativeDocxToMd => {
+                    docx_native::convert_docx_to_md(&current_path, &step_output)?;
+                }
+                ConverterId::NativeDocxToHtml => {
+                    docx_native::convert_docx_to_html(&current_path, &step_output)?;
+                }
+                ConverterId::NativeTextToDocx => {
+                    docx_native::convert_text_to_docx(&current_path, &step_output)?;
                 }
                 ConverterId::NativeMarkdownToHtml => {
                     markdown::convert_md_to_html(&current_path, &step_output)?;

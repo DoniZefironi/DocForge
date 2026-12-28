@@ -1,4 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
+import { listen, UnlistenFn } from "@tauri-apps/api/event";
+import { open, save } from "@tauri-apps/plugin-dialog";
 
 export type FormatId =
   | "pdf"
@@ -45,6 +47,64 @@ export interface PdfDocumentMeta {
   page_count: number;
   file_size_bytes: number;
   pdf_version: string;
+  title: string | null;
+  author: string | null;
+  subject: string | null;
+  keywords: string | null;
+}
+
+export interface OpenedPdf {
+  doc_id: string;
+  meta: PdfDocumentMeta;
+}
+
+export interface PageSearchMatch {
+  page_1based: number;
+  snippet: string;
+  occurrences: number;
+}
+
+export interface CompressResult {
+  before_bytes: number;
+  after_bytes: number;
+  saved_percent: number;
+}
+
+export interface PdfMetadataPatch {
+  title?: string;
+  author?: string;
+  subject?: string;
+  keywords?: string;
+}
+
+export interface TextOverlaySpec {
+  page: number | null;
+  text: string;
+  x_ratio: number;
+  y_ratio: number;
+  font_size: number;
+}
+
+export interface ImageOverlaySpec {
+  page: number | null;
+  image_path: string;
+  x_ratio: number;
+  y_ratio: number;
+  width_ratio: number;
+}
+
+export type JobStatus =
+  | { state: "queued" }
+  | { state: "running"; progress: number; stage: string }
+  | { state: "succeeded"; output_path: string }
+  | { state: "failed"; message: string }
+  | { state: "cancelled" };
+
+export interface BatchItemResult {
+  job_id: string;
+  input_path: string;
+  output_path: string | null;
+  status: JobStatus;
 }
 
 export interface CacheStats {
@@ -69,8 +129,150 @@ export const api = {
   listFormats: () => invoke<FormatId[]>("list_formats"),
   planConversion: (from: FormatId, to: FormatId) =>
     invoke<ConversionPlan>("plan_conversion", { from, to }),
+  inspectPdf: (path: string) => invoke<OpenedPdf>("inspect_pdf", { path }),
+  searchPdfText: (path: string, query: string) =>
+    invoke<PageSearchMatch[]>("search_pdf_text", { path, query }),
+  pdfMerge: (inputs: string[], output: string) =>
+    invoke<number>("pdf_merge", { inputs, output }),
+  pdfReorderOrExtract: (input: string, output: string, pages: number[]) =>
+    invoke<number>("pdf_reorder_or_extract", { input, output, pages }),
+  pdfRotate: (input: string, output: string, pages: number[], deltaDegrees: number) =>
+    invoke<void>("pdf_rotate", { input, output, pages, deltaDegrees }),
+  pdfCompress: (input: string, output: string) =>
+    invoke<CompressResult>("pdf_compress", { input, output }),
+  pdfUpdateMetadata: (input: string, output: string, patch: PdfMetadataPatch) =>
+    invoke<void>("pdf_update_metadata", { input, output, patch }),
+  pdfApplyTextOverlay: (input: string, output: string, spec: TextOverlaySpec) =>
+    invoke<void>("pdf_apply_text_overlay", { input, output, spec }),
+  pdfApplyImageOverlay: (input: string, output: string, spec: ImageOverlaySpec) =>
+    invoke<void>("pdf_apply_image_overlay", { input, output, spec }),
+  pdfFromImages: (inputs: string[], output: string) =>
+    invoke<number>("pdf_from_images", { inputs, output }),
+  pdfExportImages: (
+    input: string,
+    outputDir: string,
+    targetFormat: FormatId,
+    width: number,
+    pages?: number[]
+  ) =>
+    invoke<string[]>("pdf_export_images", {
+      input,
+      outputDir,
+      targetFormat,
+      width,
+      pages: pages ?? null,
+    }),
+  expandConversionInputs: (paths: string[]) =>
+    invoke<string[]>("expand_conversion_inputs", { paths }),
+  runBatchConvert: (inputs: string[], targetFormat: FormatId, outputDir: string) =>
+    invoke<BatchItemResult[]>("run_batch_convert", {
+      inputs,
+      targetFormat,
+      outputDir,
+    }),
+  cancelJob: (id: string) => invoke<boolean>("cancel_job", { id }),
+  getCacheStats: () => invoke<CacheStats>("get_cache_stats"),
   runPdfBenchmark: (pages: number) =>
     invoke<BenchmarkReport>("run_pdf_benchmark", { pages }),
-  pagePreviewUrl: (docId: string, pageIndex: number, width = 800) =>
-    `http://docforge.localhost/page/${docId}/${pageIndex}/${width}`,
+  pagePreviewUrl: (docId: string, pageIndex0: number, width = 900, rev = 0) =>
+    `http://docforge.localhost/page/${docId}/${pageIndex0}/${width}?v=${rev}`,
+  onBatchUpdate: (cb: (item: BatchItemResult) => void): Promise<UnlistenFn> =>
+    listen<BatchItemResult>("batch:item-update", (e) => cb(e.payload)),
 };
+
+export const dialogs = {
+  pickPdf: async (): Promise<string | null> => {
+    const res = await open({
+      multiple: false,
+      filters: [{ name: "PDF-документы", extensions: ["pdf"] }],
+    });
+    return typeof res === "string" ? res : null;
+  },
+  pickMultiplePdfs: async (): Promise<string[]> => {
+    const res = await open({
+      multiple: true,
+      filters: [{ name: "PDF-документы", extensions: ["pdf"] }],
+    });
+    if (Array.isArray(res)) return res;
+    return typeof res === "string" ? [res] : [];
+  },
+  pickImage: async (): Promise<string | null> => {
+    const res = await open({
+      multiple: false,
+      filters: [{ name: "Изображения", extensions: ["png", "jpg", "jpeg", "webp", "bmp"] }],
+    });
+    return typeof res === "string" ? res : null;
+  },
+  pickConvertibleFiles: async (): Promise<string[]> => {
+    const res = await open({
+      multiple: true,
+      filters: [
+        {
+          name: "Документы и изображения",
+          extensions: [
+            "pdf",
+            "docx",
+            "doc",
+            "rtf",
+            "odt",
+            "txt",
+            "md",
+            "html",
+            "png",
+            "jpg",
+            "jpeg",
+            "webp",
+            "tiff",
+            "bmp",
+            "ico",
+          ],
+        },
+      ],
+    });
+    if (Array.isArray(res)) return res;
+    return typeof res === "string" ? [res] : [];
+  },
+  pickFolder: async (): Promise<string | null> => {
+    const res = await open({ directory: true, multiple: false });
+    return typeof res === "string" ? res : null;
+  },
+  savePdf: async (defaultName: string): Promise<string | null> => {
+    return save({
+      defaultPath: defaultName,
+      filters: [{ name: "PDF-документ", extensions: ["pdf"] }],
+    });
+  },
+};
+
+export function inferFormatFromPath(path: string): FormatId | null {
+  const ext = path.split(".").pop()?.toLowerCase();
+  if (!ext) return null;
+  if (ext === "jpeg") return "jpg";
+  if (ext === "markdown") return "md";
+  if (ext === "htm") return "html";
+  if (ext === "tif") return "tiff";
+  const supported: FormatId[] = [
+    "pdf",
+    "docx",
+    "doc",
+    "rtf",
+    "odt",
+    "txt",
+    "md",
+    "html",
+    "png",
+    "jpg",
+    "webp",
+    "tiff",
+    "bmp",
+    "svg",
+    "ico",
+  ];
+  return supported.includes(ext as FormatId) ? (ext as FormatId) : null;
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} Б`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} КБ`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} МБ`;
+}

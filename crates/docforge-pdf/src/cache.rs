@@ -81,6 +81,21 @@ impl PageRenderCache {
             max_bytes: guard.max_bytes,
         }
     }
+
+    pub fn invalidate_doc(&self, doc_path: &str) {
+        let mut guard = self.inner.lock().expect("cache mutex poisoned");
+        let keys: Vec<CacheKey> = guard
+            .lru
+            .iter()
+            .filter(|(k, _)| k.doc_path == doc_path)
+            .map(|(k, _)| k.clone())
+            .collect();
+        for key in keys {
+            if let Some(evicted) = guard.lru.pop(&key) {
+                guard.used_bytes = guard.used_bytes.saturating_sub(evicted.len());
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -57,6 +57,7 @@ pub fn run() {
         .try_init();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(AppState::new())
         .register_uri_scheme_protocol("docforge", |ctx, request| {
             let state = ctx.app_handle().state::<AppState>();
@@ -76,7 +77,7 @@ pub fn run() {
                             return Response::builder()
                                 .status(StatusCode::OK)
                                 .header("Content-Type", "image/png")
-                                .header("Cache-Control", "max-age=300")
+                                .header("Cache-Control", "no-store")
                                 .body(bytes.as_ref().clone())
                                 .unwrap();
                         }
@@ -102,6 +103,19 @@ pub fn run() {
             commands::list_formats,
             commands::plan_conversion,
             commands::inspect_pdf,
+            commands::search_pdf_text,
+            commands::extract_pdf_text,
+            commands::pdf_merge,
+            commands::pdf_reorder_or_extract,
+            commands::pdf_rotate,
+            commands::pdf_compress,
+            commands::pdf_update_metadata,
+            commands::pdf_apply_text_overlay,
+            commands::pdf_apply_image_overlay,
+            commands::pdf_from_images,
+            commands::pdf_export_images,
+            commands::expand_conversion_inputs,
+            commands::run_batch_convert,
             commands::run_pdf_benchmark,
             commands::get_cache_stats,
             commands::list_jobs,

@@ -1,12 +1,12 @@
 use crate::cache::{CacheKey, CacheStats, PageRenderCache};
-use docforge_core::{DocForgeError, Result};
+use docforge_core::{DocForgeError, FormatId, Result};
 use docforge_tools::{ExternalToolKind, ToolRegistry};
 use image::ImageFormat;
-use lopdf::{dictionary, content::Content, content::Operation, Document, Object, Stream};
+use lopdf::{content::Content, content::Operation, dictionary, Document, Object, Stream};
 use pdfium_render::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::io::Cursor;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -15,6 +15,17 @@ pub struct PdfDocumentMeta {
     pub page_count: u32,
     pub file_size_bytes: u64,
     pub pdf_version: String,
+    pub title: Option<String>,
+    pub author: Option<String>,
+    pub subject: Option<String>,
+    pub keywords: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PageSearchMatch {
+    pub page_1based: u32,
+    pub snippet: String,
+    pub occurrences: usize,
 }
 
 #[derive(Clone)]
@@ -36,18 +47,170 @@ impl PdfEngine {
         self.cache.stats()
     }
 
-    /// Быстрое чтение метаданных PDF (структура/количество страниц без декодирования картинок).
+    pub fn invalidate_cache(&self, path: &Path) {
+        self.cache.invalidate_doc(&path.display().to_string());
+    }
+
+    /// Быстрое чтение метаданных PDF (структура/количество страниц/Info без декодирования картинок).
     pub fn inspect(&self, path: &Path) -> Result<PdfDocumentMeta> {
         let meta = std::fs::metadata(path)?;
         let doc = Document::load(path).map_err(|e| DocForgeError::PdfEngine(e.to_string()))?;
         let page_count = doc.get_pages().len() as u32;
 
+        let read_info_str = |key: &[u8]| -> Option<String> {
+            let info_id = doc.trailer.get(b"Info").ok()?.as_reference().ok()?;
+            let info = doc.get_dictionary(info_id).ok()?;
+            match info.get(key).ok()? {
+                Object::String(bytes, _) => {
+                    let s = String::from_utf8_lossy(bytes).trim().to_string();
+                    if s.is_empty() { None } else { Some(s) }
+                }
+                _ => None,
+            }
+        };
+
         Ok(PdfDocumentMeta {
             path: path.display().to_string(),
             page_count,
             file_size_bytes: meta.len(),
-            pdf_version: doc.version,
+            pdf_version: doc.version.clone(),
+            title: read_info_str(b"Title"),
+            author: read_info_str(b"Author"),
+            subject: read_info_str(b"Subject"),
+            keywords: read_info_str(b"Keywords"),
         })
+    }
+
+    /// Извлекает текст со всех страниц PDF через PDFium.
+    pub fn extract_all_text(&self, path: &Path) -> Result<Vec<String>> {
+        let pdfium = self.bind_pdfium()?;
+        let doc = pdfium
+            .load_pdf_from_file(path, None)
+            .map_err(|e| DocForgeError::PdfEngine(format!("Не удалось открыть PDF через PDFium: {e}")))?;
+
+        let mut pages_text = Vec::with_capacity(doc.pages().len() as usize);
+        for page in doc.pages().iter() {
+            let text = page
+                .text()
+                .map(|t| t.all())
+                .unwrap_or_default();
+            pages_text.push(text);
+        }
+        Ok(pages_text)
+    }
+
+    /// Ищет подстроку (без учёта регистра) по всем страницам PDF.
+    pub fn search_text(&self, path: &Path, query: &str) -> Result<Vec<PageSearchMatch>> {
+        let q = query.trim().to_lowercase();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let pages = self.extract_all_text(path)?;
+        let mut matches = Vec::new();
+
+        for (idx, text) in pages.into_iter().enumerate() {
+            let lower = text.to_lowercase();
+            let count = lower.matches(&q).count();
+            if count > 0 {
+                let snippet = lower
+                    .find(&q)
+                    .map(|byte_pos| {
+                        let start = text
+                            .char_indices()
+                            .map(|(i, _)| i)
+                            .take_while(|&i| i <= byte_pos.saturating_sub(40))
+                            .last()
+                            .unwrap_or(0);
+                        let end = text
+                            .char_indices()
+                            .map(|(i, _)| i)
+                            .find(|&i| i >= (byte_pos + q.len() + 60).min(text.len()))
+                            .unwrap_or(text.len());
+                        text[start..end].replace(['\r', '\n'], " ").trim().to_string()
+                    })
+                    .unwrap_or_default();
+
+                matches.push(PageSearchMatch {
+                    page_1based: (idx + 1) as u32,
+                    snippet,
+                    occurrences: count,
+                });
+            }
+        }
+
+        Ok(matches)
+    }
+
+    /// Экспортирует страницы PDF в изображения (PNG/JPG/WEBP).
+    pub fn export_pages_to_images(
+        &self,
+        path: &Path,
+        output_dir: &Path,
+        target_format: FormatId,
+        target_width: u32,
+        pages_1based: Option<&[u32]>,
+    ) -> Result<Vec<PathBuf>> {
+        let img_fmt = match target_format {
+            FormatId::Png => ImageFormat::Png,
+            FormatId::Jpg => ImageFormat::Jpeg,
+            FormatId::Webp => ImageFormat::WebP,
+            FormatId::Bmp => ImageFormat::Bmp,
+            FormatId::Tiff => ImageFormat::Tiff,
+            other => return Err(DocForgeError::UnsupportedFormat(other.to_string())),
+        };
+
+        std::fs::create_dir_all(output_dir)?;
+        let pdfium = self.bind_pdfium()?;
+        let doc = pdfium
+            .load_pdf_from_file(path, None)
+            .map_err(|e| DocForgeError::PdfEngine(format!("Не удалось открыть PDF через PDFium: {e}")))?;
+
+        let total = doc.pages().len() as u32;
+        let selected: Vec<u32> = match pages_1based {
+            Some(list) if !list.is_empty() => list.to_vec(),
+            _ => (1..=total).collect(),
+        };
+
+        let stem = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("page");
+        let config = PdfRenderConfig::new().set_target_width(target_width.clamp(120, 4096) as i32);
+
+        let mut produced = Vec::with_capacity(selected.len());
+        for page_num in selected {
+            if page_num == 0 || page_num > total {
+                continue;
+            }
+            let page = doc
+                .pages()
+                .get((page_num - 1) as u16)
+                .map_err(|e| DocForgeError::PdfEngine(e.to_string()))?;
+            let bitmap = page
+                .render_with_config(&config)
+                .map_err(|e| DocForgeError::PdfEngine(e.to_string()))?;
+
+            let out_file = output_dir.join(format!(
+                "{stem}_p{:04}.{}",
+                page_num,
+                target_format.extension()
+            ));
+            let dyn_img = bitmap.as_image();
+            if target_format == FormatId::Jpg {
+                dyn_img
+                    .to_rgb8()
+                    .save_with_format(&out_file, img_fmt)
+                    .map_err(|e| DocForgeError::PdfEngine(e.to_string()))?;
+            } else {
+                dyn_img
+                    .save_with_format(&out_file, img_fmt)
+                    .map_err(|e| DocForgeError::PdfEngine(e.to_string()))?;
+            }
+            produced.push(out_file);
+        }
+
+        Ok(produced)
     }
 
     /// Рендерит одну страницу PDF в PNG через PDFium с кэшированием в LRU-кэше.

@@ -1,12 +1,19 @@
 use crate::AppState;
-use docforge_convert::ConversionPlan;
+use docforge_convert::{
+    expand_input_paths, run_batch_conversion, BatchItemResult, ConversionPlan,
+};
 use docforge_core::{FormatId, JobId, JobSnapshot};
-use docforge_pdf::{CacheStats, PdfDocumentMeta, PdfEngine};
+use docforge_pdf::{
+    apply_image_overlay, apply_text_overlay, compress_pdf, images_to_pdf, merge_pdfs,
+    reorder_or_extract_pages, rotate_pages, update_metadata, CacheStats, CompressResult,
+    ImageOverlaySpec, PageSearchMatch, PdfDocumentMeta, PdfEngine, PdfMetadataPatch,
+    TextOverlaySpec,
+};
 use docforge_tools::ToolInfo;
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Instant;
-use tauri::State;
+use tauri::{AppHandle, Emitter, State};
 
 #[derive(Debug, Serialize)]
 pub struct BenchmarkReport {
@@ -18,6 +25,12 @@ pub struct BenchmarkReport {
     pub cached_render_ms: Option<u128>,
     pub render_note: String,
     pub cache: CacheStats,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OpenedPdf {
+    pub doc_id: String,
+    pub meta: PdfDocumentMeta,
 }
 
 #[tauri::command]
@@ -43,11 +56,179 @@ pub fn plan_conversion(
 }
 
 #[tauri::command]
-pub fn inspect_pdf(path: String, state: State<'_, AppState>) -> Result<(String, PdfDocumentMeta), String> {
+pub fn inspect_pdf(path: String, state: State<'_, AppState>) -> Result<OpenedPdf, String> {
     let pb = PathBuf::from(&path);
     let meta = state.pdf.inspect(&pb).map_err(|e| e.to_string())?;
     let doc_id = state.register_doc(pb);
-    Ok((doc_id, meta))
+    Ok(OpenedPdf { doc_id, meta })
+}
+
+#[tauri::command]
+pub fn search_pdf_text(
+    path: String,
+    query: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<PageSearchMatch>, String> {
+    state
+        .pdf
+        .search_text(&PathBuf::from(path), &query)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn extract_pdf_text(path: String, state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    state
+        .pdf
+        .extract_all_text(&PathBuf::from(path))
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn pdf_merge(inputs: Vec<String>, output: String) -> Result<u32, String> {
+    let paths: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
+    merge_pdfs(&paths, &PathBuf::from(output)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn pdf_reorder_or_extract(
+    input: String,
+    output: String,
+    pages: Vec<u32>,
+    state: State<'_, AppState>,
+) -> Result<u32, String> {
+    let out_pb = PathBuf::from(&output);
+    let count = reorder_or_extract_pages(&PathBuf::from(input), &out_pb, &pages)
+        .map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(count)
+}
+
+#[tauri::command]
+pub fn pdf_rotate(
+    input: String,
+    output: String,
+    pages: Vec<u32>,
+    delta_degrees: i32,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let out_pb = PathBuf::from(&output);
+    rotate_pages(&PathBuf::from(input), &out_pb, &pages, delta_degrees)
+        .map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pdf_compress(
+    input: String,
+    output: String,
+    state: State<'_, AppState>,
+) -> Result<CompressResult, String> {
+    let out_pb = PathBuf::from(&output);
+    let res = compress_pdf(&PathBuf::from(input), &out_pb).map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(res)
+}
+
+#[tauri::command]
+pub fn pdf_update_metadata(
+    input: String,
+    output: String,
+    patch: PdfMetadataPatch,
+) -> Result<(), String> {
+    update_metadata(&PathBuf::from(input), &PathBuf::from(output), &patch)
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn pdf_apply_text_overlay(
+    input: String,
+    output: String,
+    spec: TextOverlaySpec,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let out_pb = PathBuf::from(&output);
+    apply_text_overlay(&PathBuf::from(input), &out_pb, &spec).map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pdf_apply_image_overlay(
+    input: String,
+    output: String,
+    spec: ImageOverlaySpec,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let out_pb = PathBuf::from(&output);
+    apply_image_overlay(&PathBuf::from(input), &out_pb, &spec).map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn pdf_from_images(inputs: Vec<String>, output: String) -> Result<u32, String> {
+    let paths: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
+    images_to_pdf(&paths, &PathBuf::from(output)).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn pdf_export_images(
+    input: String,
+    output_dir: String,
+    target_format: FormatId,
+    width: u32,
+    pages: Option<Vec<u32>>,
+    state: State<'_, AppState>,
+) -> Result<Vec<String>, String> {
+    let produced = state
+        .pdf
+        .export_pages_to_images(
+            &PathBuf::from(input),
+            &PathBuf::from(output_dir),
+            target_format,
+            width,
+            pages.as_deref(),
+        )
+        .map_err(|e| e.to_string())?;
+    Ok(produced
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect())
+}
+
+#[tauri::command]
+pub fn expand_conversion_inputs(paths: Vec<String>) -> Vec<String> {
+    let pbs: Vec<PathBuf> = paths.into_iter().map(PathBuf::from).collect();
+    expand_input_paths(&pbs)
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect()
+}
+
+#[tauri::command]
+pub async fn run_batch_convert(
+    app: AppHandle,
+    inputs: Vec<String>,
+    target_format: FormatId,
+    output_dir: String,
+    state: State<'_, AppState>,
+) -> Result<Vec<BatchItemResult>, String> {
+    let paths: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
+    run_batch_conversion(
+        state.converter.clone(),
+        state.tools.clone(),
+        state.jobs.clone(),
+        paths,
+        target_format,
+        PathBuf::from(output_dir),
+        4,
+        move |item| {
+            let _ = app.emit("batch:item-update", item);
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]

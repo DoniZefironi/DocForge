@@ -6,6 +6,7 @@ license.workspace = true
 
 [dependencies]
 docforge-core = { path = "../docforge-core" }
+docforge-pdf = { path = "../docforge-pdf" }
 docforge-tools = { path = "../docforge-tools" }
 image.workspace = true
 pulldown-cmark.workspace = true
@@ -13,3 +14,4 @@ serde.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+zip.workspace = true
