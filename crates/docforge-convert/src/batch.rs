@@ -1,5 +1,5 @@
 use crate::graph::ConverterEngine;
-use docforge_core::{DocForgeError, FormatId, JobId, JobManager, JobStatus, Result};
+use docforge_core::{ConversionOptions, DocForgeError, FormatId, JobId, JobManager, JobStatus, Result};
 use docforge_tools::ToolRegistry;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -50,6 +50,7 @@ pub async fn run_batch_conversion<F>(
     inputs: Vec<PathBuf>,
     target_format: FormatId,
     output_dir: PathBuf,
+    options: ConversionOptions,
     max_concurrency: usize,
     on_update: F,
 ) -> Result<Vec<BatchItemResult>>
@@ -92,6 +93,7 @@ where
         let engine = engine.clone();
         let tools = tools.clone();
         let jobs = jobs.clone();
+        let opts = options.clone();
         let sem = semaphore.clone();
         let cb = on_update.clone();
 
@@ -121,7 +123,7 @@ where
             });
 
             let exec = engine
-                .execute(&input_path, &output_path, from_fmt, target_format, &tools, cancel)
+                .execute_with_options(&input_path, &output_path, from_fmt, target_format, &opts, &tools, cancel)
                 .await;
 
             let final_status = match exec {
@@ -190,6 +192,7 @@ mod tests {
             vec![src_dir.path().to_path_buf()],
             FormatId::Docx,
             out_dir.path().to_path_buf(),
+            ConversionOptions::default(),
             2,
             |_| {},
         )

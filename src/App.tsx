@@ -93,7 +93,7 @@ export default function App() {
         <div className="brand">
           <span className="logo-dot" />
           <strong>DocForge</strong>
-          <span className="badge">MVP v0.1</span>
+          <span className="badge">v0.2</span>
         </div>
         <nav className="tabs">
           <button className={tab === "editor" ? "active" : ""} onClick={() => setTab("editor")}>

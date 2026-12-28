@@ -1,5 +1,8 @@
-use crate::converters::{docx_native, image_converter, libreoffice, markdown, pdf_native};
-use docforge_core::{DocForgeError, FormatId, Result};
+use crate::converters::{
+    docx_native, ebook_native, image_converter, libreoffice, markdown, pandoc, pdf_native,
+    spreadsheet_native, tesseract_ocr,
+};
+use docforge_core::{ConversionOptions, DocForgeError, FormatId, Result};
 use docforge_tools::{ExternalToolKind, ToolRegistry};
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
@@ -23,6 +26,10 @@ pub enum ConverterId {
     NativeTextToDocx,
     NativeMarkdownToHtml,
     NativeTextToHtml,
+    NativeSpreadsheet,
+    NativeEbook,
+    TesseractOcr,
+    Pandoc,
     LibreOffice,
 }
 
@@ -71,7 +78,11 @@ impl ConverterEngine {
         edges.extend(image_converter::edges());
         edges.extend(pdf_native::edges());
         edges.extend(docx_native::edges());
+        edges.extend(spreadsheet_native::edges());
+        edges.extend(ebook_native::edges());
         edges.extend(markdown::edges());
+        edges.extend(tesseract_ocr::edges());
+        edges.extend(pandoc::edges());
         edges.extend(libreoffice::edges());
         Self { edges }
     }
@@ -145,6 +156,80 @@ impl ConverterEngine {
         tools: &ToolRegistry,
         cancel: CancellationToken,
     ) -> Result<ConversionPlan> {
+        self.execute_with_options(
+            input,
+            output,
+            from,
+            to,
+            &ConversionOptions::default(),
+            tools,
+            cancel,
+        )
+        .await
+    }
+
+    pub async fn execute_with_options(
+        &self,
+        input: &Path,
+        output: &Path,
+        from: FormatId,
+        to: FormatId,
+        options: &ConversionOptions,
+        tools: &ToolRegistry,
+        cancel: CancellationToken,
+    ) -> Result<ConversionPlan> {
+        // Спецрежим OCR: если включён OCR и вход — PDF (скан), прогоняем через Tesseract
+        if options.enable_ocr && from == FormatId::Pdf {
+            match to {
+                FormatId::Pdf => {
+                    tesseract_ocr::ocr_pdf_to_searchable_pdf(
+                        input,
+                        output,
+                        &options.ocr_lang,
+                        options.render_width,
+                        tools,
+                        cancel,
+                    )
+                    .await?;
+                    return Ok(ConversionPlan {
+                        from,
+                        to,
+                        steps: vec![PlannedStep {
+                            from,
+                            to,
+                            converter: ConverterId::TesseractOcr,
+                            cost: 20,
+                        }],
+                        total_cost: 20,
+                    });
+                }
+                FormatId::Txt | FormatId::Docx => {
+                    tesseract_ocr::ocr_pdf_to_text_or_docx(
+                        input,
+                        output,
+                        to,
+                        &options.ocr_lang,
+                        options.render_width,
+                        tools,
+                        cancel,
+                    )
+                    .await?;
+                    return Ok(ConversionPlan {
+                        from,
+                        to,
+                        steps: vec![PlannedStep {
+                            from,
+                            to,
+                            converter: ConverterId::TesseractOcr,
+                            cost: 20,
+                        }],
+                        total_cost: 20,
+                    });
+                }
+                _ => {}
+            }
+        }
+
         let plan = self.plan(from, to, tools)?;
         let temp_dir = tempfile::tempdir()?;
 
@@ -172,7 +257,13 @@ impl ConverterEngine {
                     pdf_native::convert_image_to_pdf(&current_path, &step_output)?;
                 }
                 ConverterId::PdfiumToImage => {
-                    pdf_native::convert_pdf_to_image(&current_path, &step_output, step.to, tools)?;
+                    pdf_native::convert_pdf_to_image(
+                        &current_path,
+                        &step_output,
+                        step.to,
+                        options.render_width,
+                        tools,
+                    )?;
                 }
                 ConverterId::PdfiumToText => {
                     pdf_native::convert_pdf_to_txt(&current_path, &step_output, tools)?;
@@ -203,6 +294,33 @@ impl ConverterEngine {
                 }
                 ConverterId::NativeTextToHtml => {
                     markdown::convert_txt_to_html(&current_path, &step_output)?;
+                }
+                ConverterId::NativeSpreadsheet => {
+                    spreadsheet_native::convert(&current_path, &step_output, step.from, step.to)?;
+                }
+                ConverterId::NativeEbook => {
+                    ebook_native::convert(&current_path, &step_output, step.from, step.to)?;
+                }
+                ConverterId::TesseractOcr => {
+                    tesseract_ocr::ocr_image_to_txt(
+                        &current_path,
+                        &step_output,
+                        &options.ocr_lang,
+                        tools,
+                        cancel.clone(),
+                    )
+                    .await?;
+                }
+                ConverterId::Pandoc => {
+                    pandoc::convert(
+                        &current_path,
+                        &step_output,
+                        step.from,
+                        step.to,
+                        tools,
+                        cancel.clone(),
+                    )
+                    .await?;
                 }
                 ConverterId::LibreOffice => {
                     libreoffice::convert(&current_path, &step_output, step.to, tools, cancel.clone()).await?;

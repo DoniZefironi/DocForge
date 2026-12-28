@@ -11,6 +11,15 @@ export type FormatId =
   | "txt"
   | "md"
   | "html"
+  | "xlsx"
+  | "xls"
+  | "ods"
+  | "csv"
+  | "pptx"
+  | "ppt"
+  | "odp"
+  | "epub"
+  | "fb2"
   | "png"
   | "jpg"
   | "webp"
@@ -18,6 +27,20 @@ export type FormatId =
   | "bmp"
   | "svg"
   | "ico";
+
+export interface ConversionOptions {
+  render_width: number;
+  jpeg_quality: number;
+  ocr_lang: string;
+  enable_ocr: boolean;
+}
+
+export interface ConversionPreset {
+  id: string;
+  name: string;
+  description: string;
+  options: ConversionOptions;
+}
 
 export interface ToolInfo {
   kind: "pdfium" | "qpdf" | "libre_office" | "tesseract" | "pandoc";
@@ -138,6 +161,7 @@ export const api = {
     invoke<boolean>("set_context_menu_enabled", { enabled }),
   detectTools: () => invoke<ToolInfo[]>("detect_tools"),
   listFormats: () => invoke<FormatId[]>("list_formats"),
+  listPresets: () => invoke<ConversionPreset[]>("list_presets"),
   planConversion: (from: FormatId, to: FormatId) =>
     invoke<ConversionPlan>("plan_conversion", { from, to }),
   inspectPdf: (path: string) => invoke<OpenedPdf>("inspect_pdf", { path }),
@@ -171,6 +195,27 @@ export const api = {
     }),
   pdfDecrypt: (input: string, output: string, password: string) =>
     invoke<void>("pdf_decrypt", { input, output, password }),
+  pdfOcrSearchable: (
+    input: string,
+    output: string,
+    lang: string,
+    renderWidth = 2200
+  ) =>
+    invoke<number>("pdf_ocr_searchable", { input, output, lang, renderWidth }),
+  pdfOcrExtract: (
+    input: string,
+    output: string,
+    targetFormat: FormatId,
+    lang: string,
+    renderWidth = 2200
+  ) =>
+    invoke<number>("pdf_ocr_extract", {
+      input,
+      output,
+      targetFormat,
+      lang,
+      renderWidth,
+    }),
   pdfFromImages: (inputs: string[], output: string) =>
     invoke<number>("pdf_from_images", { inputs, output }),
   pdfExportImages: (
@@ -189,11 +234,17 @@ export const api = {
     }),
   expandConversionInputs: (paths: string[]) =>
     invoke<string[]>("expand_conversion_inputs", { paths }),
-  runBatchConvert: (inputs: string[], targetFormat: FormatId, outputDir: string) =>
+  runBatchConvert: (
+    inputs: string[],
+    targetFormat: FormatId,
+    outputDir: string,
+    options?: ConversionOptions
+  ) =>
     invoke<BatchItemResult[]>("run_batch_convert", {
       inputs,
       targetFormat,
       outputDir,
+      options: options ?? null,
     }),
   cancelJob: (id: string) => invoke<boolean>("cancel_job", { id }),
   getCacheStats: () => invoke<CacheStats>("get_cache_stats"),
@@ -233,7 +284,7 @@ export const dialogs = {
       multiple: true,
       filters: [
         {
-          name: "Документы и изображения",
+          name: "Документы, таблицы, презентации, книги и изображения",
           extensions: [
             "pdf",
             "docx",
@@ -243,6 +294,15 @@ export const dialogs = {
             "txt",
             "md",
             "html",
+            "xlsx",
+            "xls",
+            "ods",
+            "csv",
+            "pptx",
+            "ppt",
+            "odp",
+            "epub",
+            "fb2",
             "png",
             "jpg",
             "jpeg",
@@ -267,6 +327,12 @@ export const dialogs = {
       filters: [{ name: "PDF-документ", extensions: ["pdf"] }],
     });
   },
+  saveFile: async (defaultName: string, ext: string): Promise<string | null> => {
+    return save({
+      defaultPath: defaultName,
+      filters: [{ name: ext.toUpperCase(), extensions: [ext] }],
+    });
+  },
 };
 
 export function inferFormatFromPath(path: string): FormatId | null {
@@ -285,6 +351,15 @@ export function inferFormatFromPath(path: string): FormatId | null {
     "txt",
     "md",
     "html",
+    "xlsx",
+    "xls",
+    "ods",
+    "csv",
+    "pptx",
+    "ppt",
+    "odp",
+    "epub",
+    "fb2",
     "png",
     "jpg",
     "webp",

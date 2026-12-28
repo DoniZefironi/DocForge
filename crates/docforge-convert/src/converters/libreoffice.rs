@@ -5,7 +5,7 @@ use std::path::Path;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
-const SOURCES: &[FormatId] = &[
+const DOC_SOURCES: &[FormatId] = &[
     FormatId::Docx,
     FormatId::Doc,
     FormatId::Rtf,
@@ -15,7 +15,7 @@ const SOURCES: &[FormatId] = &[
     FormatId::Pdf,
 ];
 
-const TARGETS: &[FormatId] = &[
+const DOC_TARGETS: &[FormatId] = &[
     FormatId::Pdf,
     FormatId::Docx,
     FormatId::Odt,
@@ -24,19 +24,49 @@ const TARGETS: &[FormatId] = &[
     FormatId::Txt,
 ];
 
+const SHEET_SOURCES: &[FormatId] = &[FormatId::Xlsx, FormatId::Xls, FormatId::Ods, FormatId::Csv];
+const SHEET_TARGETS: &[FormatId] = &[FormatId::Pdf, FormatId::Xlsx, FormatId::Ods, FormatId::Csv, FormatId::Html];
+
+const SLIDE_SOURCES: &[FormatId] = &[FormatId::Pptx, FormatId::Ppt, FormatId::Odp];
+const SLIDE_TARGETS: &[FormatId] = &[FormatId::Pdf, FormatId::Pptx, FormatId::Odp];
+
 pub fn edges() -> Vec<ConversionEdge> {
     let mut out = Vec::new();
-    for &from in SOURCES {
-        for &to in TARGETS {
+    for &from in DOC_SOURCES {
+        for &to in DOC_TARGETS {
             if from != to {
-                // LibreOffice отлично конвертирует офисные документы в PDF и между собой;
-                // для PDF -> DOCX даём чуть более высокий вес, чтобы при появлении специализированного конвертера предпочитать его.
                 let cost = if from == FormatId::Pdf { 40 } else { 15 };
                 out.push(ConversionEdge {
                     from,
                     to,
                     converter: ConverterId::LibreOffice,
                     cost,
+                    requires_tool: Some(ExternalToolKind::LibreOffice),
+                });
+            }
+        }
+    }
+    for &from in SHEET_SOURCES {
+        for &to in SHEET_TARGETS {
+            if from != to {
+                out.push(ConversionEdge {
+                    from,
+                    to,
+                    converter: ConverterId::LibreOffice,
+                    cost: 12,
+                    requires_tool: Some(ExternalToolKind::LibreOffice),
+                });
+            }
+        }
+    }
+    for &from in SLIDE_SOURCES {
+        for &to in SLIDE_TARGETS {
+            if from != to {
+                out.push(ConversionEdge {
+                    from,
+                    to,
+                    converter: ConverterId::LibreOffice,
+                    cost: 12,
                     requires_tool: Some(ExternalToolKind::LibreOffice),
                 });
             }

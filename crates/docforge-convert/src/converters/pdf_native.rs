@@ -78,10 +78,11 @@ pub fn convert_pdf_to_image(
     input: &Path,
     output: &Path,
     target: FormatId,
+    render_width: u32,
     tools: &ToolRegistry,
 ) -> Result<()> {
     let engine = PdfEngine::new(tools.clone());
-    let png_bytes = engine.render_page_png(input, 0, 1600)?;
+    let png_bytes = engine.render_page_png(input, 0, render_width.clamp(400, 4096))?;
 
     if target == FormatId::Png {
         std::fs::write(output, png_bytes.as_ref())?;

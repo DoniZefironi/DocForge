@@ -21,6 +21,7 @@ export default function PdfEditorView({ incomingPdf }: PdfEditorViewProps) {
   const [metaTitle, setMetaTitle] = useState("");
   const [metaAuthor, setMetaAuthor] = useState("");
   const [pdfPassword, setPdfPassword] = useState("");
+  const [ocrLang, setOcrLang] = useState("rus+eng");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -285,6 +286,39 @@ export default function PdfEditorView({ incomingPdf }: PdfEditorViewProps) {
     }
   };
 
+  const handleOcrSearchable = async () => {
+    if (!doc) return;
+    const out = await dialogs.savePdf("searchable_ocr.pdf");
+    if (!out) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const pages = await api.pdfOcrSearchable(doc.meta.path, out, ocrLang);
+      setStatusMsg(`OCR выполнен (${pages} стр., ${ocrLang}) → ${out}`);
+      await openPath(out);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleOcrExtract = async (target: "docx" | "txt") => {
+    if (!doc) return;
+    const out = await dialogs.saveFile(`ocr_text.${target}`, target);
+    if (!out) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const pages = await api.pdfOcrExtract(doc.meta.path, out, target, ocrLang);
+      setStatusMsg(`Текст со скана распознан (${pages} стр.) → ${out}`);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleExportImages = async () => {
     if (!doc) return;
     const folder = await dialogs.pickFolder();
@@ -529,6 +563,26 @@ export default function PdfEditorView({ incomingPdf }: PdfEditorViewProps) {
                 </button>
                 <button onClick={handleImageOverlay} disabled={busy}>
                   + Картинка/Подпись
+                </button>
+              </div>
+            </div>
+
+            <div className="inspector-block">
+              <strong>Распознавание сканов (OCR)</strong>
+              <select value={ocrLang} onChange={(e) => setOcrLang(e.target.value)}>
+                <option value="rus+eng">Русский + English (rus+eng)</option>
+                <option value="rus">Только русский (rus)</option>
+                <option value="eng">Только English (eng)</option>
+              </select>
+              <button className="full-btn" onClick={handleOcrSearchable} disabled={busy}>
+                Searchable PDF (текстовый слой)…
+              </button>
+              <div className="btn-grid">
+                <button onClick={() => handleOcrExtract("docx")} disabled={busy}>
+                  Скан → DOCX
+                </button>
+                <button onClick={() => handleOcrExtract("txt")} disabled={busy}>
+                  Скан → TXT
                 </button>
               </div>
             </div>

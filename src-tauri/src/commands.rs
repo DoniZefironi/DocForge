@@ -1,8 +1,9 @@
 use crate::{AppState, LaunchPayload};
 use docforge_convert::{
-    expand_input_paths, run_batch_conversion, BatchItemResult, ConversionPlan,
+    expand_input_paths, ocr_pdf_to_searchable_pdf, ocr_pdf_to_text_or_docx, run_batch_conversion,
+    BatchItemResult, ConversionPlan,
 };
-use docforge_core::{FormatId, JobId, JobSnapshot};
+use docforge_core::{ConversionOptions, ConversionPreset, FormatId, JobId, JobSnapshot};
 use docforge_pdf::{
     apply_image_overlay, apply_text_overlay, compress_pdf, decrypt_pdf, encrypt_pdf, images_to_pdf,
     merge_pdfs, reorder_or_extract_pages, rotate_pages, update_metadata, CacheStats,
@@ -52,6 +53,11 @@ pub fn detect_tools(state: State<'_, AppState>) -> Vec<ToolInfo> {
 #[tauri::command]
 pub fn list_formats() -> Vec<FormatId> {
     FormatId::ALL.to_vec()
+}
+
+#[tauri::command]
+pub fn list_presets() -> Vec<ConversionPreset> {
+    ConversionPreset::builtins()
 }
 
 #[tauri::command]
@@ -271,11 +277,57 @@ pub fn expand_conversion_inputs(paths: Vec<String>) -> Vec<String> {
 }
 
 #[tauri::command]
+pub async fn pdf_ocr_searchable(
+    input: String,
+    output: String,
+    lang: String,
+    render_width: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<u32, String> {
+    let out_pb = PathBuf::from(&output);
+    let pages = ocr_pdf_to_searchable_pdf(
+        &PathBuf::from(input),
+        &out_pb,
+        &lang,
+        render_width.unwrap_or(2200),
+        &state.tools,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(pages)
+}
+
+#[tauri::command]
+pub async fn pdf_ocr_extract(
+    input: String,
+    output: String,
+    target_format: FormatId,
+    lang: String,
+    render_width: Option<u32>,
+    state: State<'_, AppState>,
+) -> Result<u32, String> {
+    ocr_pdf_to_text_or_docx(
+        &PathBuf::from(input),
+        &PathBuf::from(output),
+        target_format,
+        &lang,
+        render_width.unwrap_or(2200),
+        &state.tools,
+        tokio_util::sync::CancellationToken::new(),
+    )
+    .await
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
 pub async fn run_batch_convert(
     app: AppHandle,
     inputs: Vec<String>,
     target_format: FormatId,
     output_dir: String,
+    options: Option<ConversionOptions>,
     state: State<'_, AppState>,
 ) -> Result<Vec<BatchItemResult>, String> {
     let paths: Vec<PathBuf> = inputs.into_iter().map(PathBuf::from).collect();
@@ -286,6 +338,7 @@ pub async fn run_batch_convert(
         paths,
         target_format,
         PathBuf::from(output_dir),
+        options.unwrap_or_default(),
         4,
         move |item| {
             let _ = app.emit("batch:item-update", item);

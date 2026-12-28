@@ -1,5 +1,9 @@
 pub mod docx_native;
+pub mod ebook_native;
 pub mod image_converter;
 pub mod libreoffice;
 pub mod markdown;
+pub mod pandoc;
 pub mod pdf_native;
+pub mod spreadsheet_native;
+pub mod tesseract_ocr;

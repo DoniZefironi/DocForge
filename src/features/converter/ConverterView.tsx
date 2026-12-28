@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import {
   api,
   BatchItemResult,
+  ConversionOptions,
   ConversionPlan,
+  ConversionPreset,
   dialogs,
   FormatId,
   inferFormatFromPath,
@@ -12,8 +14,27 @@ interface ConverterViewProps {
   incomingBatch: { paths: string[]; seq: number } | null;
 }
 
+const CUSTOM_PRESETS_KEY = "docforge_custom_presets_v1";
+
+const FORMAT_GROUPS: { label: string; items: FormatId[] }[] = [
+  { label: "Документы", items: ["pdf", "docx", "doc", "rtf", "odt"] },
+  { label: "Текст и разметка", items: ["txt", "md", "html"] },
+  { label: "Таблицы", items: ["xlsx", "xls", "ods", "csv"] },
+  { label: "Презентации", items: ["pptx", "ppt", "odp"] },
+  { label: "Электронные книги", items: ["epub", "fb2"] },
+  { label: "Изображения", items: ["png", "jpg", "webp", "tiff", "bmp", "ico"] },
+];
+
 export default function ConverterView({ incomingBatch }: ConverterViewProps) {
-  const [formats, setFormats] = useState<FormatId[]>([]);
+  const [presets, setPresets] = useState<ConversionPreset[]>([]);
+  const [selectedPresetId, setSelectedPresetId] = useState("balanced");
+  const [options, setOptions] = useState<ConversionOptions>({
+    render_width: 1600,
+    jpeg_quality: 85,
+    ocr_lang: "rus+eng",
+    enable_ocr: false,
+  });
+  const [newPresetName, setNewPresetName] = useState("");
   const [files, setFiles] = useState<string[]>([]);
   const [targetFormat, setTargetFormat] = useState<FormatId>("docx");
   const [outputDir, setOutputDir] = useState<string>("");
@@ -25,7 +46,20 @@ export default function ConverterView({ incomingBatch }: ConverterViewProps) {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.listFormats().then(setFormats).catch(() => {});
+    api
+      .listPresets()
+      .then((builtins) => {
+        let custom: ConversionPreset[] = [];
+        try {
+          const raw = localStorage.getItem(CUSTOM_PRESETS_KEY);
+          if (raw) custom = JSON.parse(raw);
+        } catch {
+          // ignore
+        }
+        setPresets([...builtins, ...custom]);
+      })
+      .catch(() => {});
+
     let unlisten: (() => void) | undefined;
     api
       .onBatchUpdate((item) => {
@@ -52,11 +86,48 @@ export default function ConverterView({ incomingBatch }: ConverterViewProps) {
     setPlan(null);
     setPlanError(null);
     if (!firstFormat) return;
+    if (options.enable_ocr && firstFormat === "pdf" && ["pdf", "txt", "docx"].includes(targetFormat)) {
+      setPlan({
+        from: firstFormat,
+        to: targetFormat,
+        steps: [{ from: firstFormat, to: targetFormat, converter: "tesseract_ocr", cost: 20 }],
+        total_cost: 20,
+      });
+      return;
+    }
     api
       .planConversion(firstFormat, targetFormat)
       .then(setPlan)
       .catch((e) => setPlanError(String(e)));
-  }, [firstFormat, targetFormat]);
+  }, [firstFormat, targetFormat, options.enable_ocr]);
+
+  const applyPreset = (id: string) => {
+    setSelectedPresetId(id);
+    const found = presets.find((p) => p.id === id);
+    if (found) setOptions({ ...found.options });
+  };
+
+  const handleSaveCustomPreset = () => {
+    const trimmed = newPresetName.trim();
+    if (!trimmed) return;
+    const item: ConversionPreset = {
+      id: `custom_${Date.now()}`,
+      name: trimmed,
+      description: `Пользовательский пресет (${options.render_width}px, OCR: ${options.enable_ocr ? options.ocr_lang : "выкл"})`,
+      options: { ...options },
+    };
+    const next = [...presets, item];
+    setPresets(next);
+    setSelectedPresetId(item.id);
+    setNewPresetName("");
+    try {
+      const customs = next.filter((p) => p.id.startsWith("custom_"));
+      localStorage.setItem(CUSTOM_PRESETS_KEY, JSON.stringify(customs));
+    } catch {
+      // ignore
+    }
+    setNotice(`Пресет «${trimmed}» сохранён.`);
+  };
 
   const addPaths = async (rawPaths: string[]) => {
     if (rawPaths.length === 0) return;
@@ -94,7 +165,7 @@ export default function ConverterView({ incomingBatch }: ConverterViewProps) {
     setNotice(null);
     setResults({});
     try {
-      const finalItems = await api.runBatchConvert(files, targetFormat, out);
+      const finalItems = await api.runBatchConvert(files, targetFormat, out, options);
       const map: Record<string, BatchItemResult> = {};
       for (const item of finalItems) map[item.input_path] = item;
       setResults(map);
@@ -156,8 +227,9 @@ export default function ConverterView({ incomingBatch }: ConverterViewProps) {
       <section className="card">
         <h2>Пакетный конвертер форматов</h2>
         <p className="muted">
-          Добавьте отдельные файлы или целую папку. Планировщик <code>ConverterGraph</code> автоматически
-          подберёт прямой или многошаговый маршрут конвертации.
+          Поддерживаются документы, таблицы (<code>XLSX/CSV/ODS</code>), презентации (<code>PPTX/ODP</code>),
+          книги (<code>EPUB/FB2</code>), изображения и локальный <strong>OCR</strong>. Перетащите файлы или
+          папку прямо в окно.
         </p>
 
         <div className="row wrap">
@@ -167,7 +239,13 @@ export default function ConverterView({ incomingBatch }: ConverterViewProps) {
           <button onClick={handleAddFolder} disabled={running}>
             + Добавить папку
           </button>
-          <button onClick={() => { setFiles([]); setResults({}); }} disabled={running || files.length === 0}>
+          <button
+            onClick={() => {
+              setFiles([]);
+              setResults({});
+            }}
+            disabled={running || files.length === 0}
+          >
             Очистить список
           </button>
 
@@ -178,9 +256,28 @@ export default function ConverterView({ incomingBatch }: ConverterViewProps) {
               onChange={(e) => setTargetFormat(e.target.value as FormatId)}
               disabled={running}
             >
-              {formats.map((f) => (
-                <option key={f} value={f}>
-                  {f.toUpperCase()}
+              {FORMAT_GROUPS.map((group) => (
+                <optgroup key={group.label} label={group.label}>
+                  {group.items.map((f) => (
+                    <option key={f} value={f}>
+                      {f.toUpperCase()}
+                    </option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+
+          <label>
+            Пресет качества
+            <select
+              value={selectedPresetId}
+              onChange={(e) => applyPreset(e.target.value)}
+              disabled={running}
+            >
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name}
                 </option>
               ))}
             </select>
@@ -189,6 +286,51 @@ export default function ConverterView({ incomingBatch }: ConverterViewProps) {
           <button onClick={handlePickOutput} disabled={running}>
             Папка вывода: {outputDir ? outputDir.split("\\").pop() : "Выбрать…"}
           </button>
+        </div>
+
+        <div className="row wrap">
+          <label>
+            Ширина рендера (px / DPI)
+            <input
+              type="number"
+              min={600}
+              max={3600}
+              step={100}
+              value={options.render_width}
+              onChange={(e) =>
+                setOptions((o) => ({ ...o, render_width: Number(e.target.value) || 1600 }))
+              }
+            />
+          </label>
+          <label>
+            Язык OCR (Tesseract)
+            <select
+              value={options.ocr_lang}
+              onChange={(e) => setOptions((o) => ({ ...o, ocr_lang: e.target.value }))}
+            >
+              <option value="rus+eng">Русский + English (rus+eng)</option>
+              <option value="rus">Только русский (rus)</option>
+              <option value="eng">Только English (eng)</option>
+            </select>
+          </label>
+          <label className="checkbox-row" style={{ paddingBottom: "0.4rem" }}>
+            <input
+              type="checkbox"
+              checked={options.enable_ocr}
+              onChange={(e) => setOptions((o) => ({ ...o, enable_ocr: e.target.checked }))}
+            />
+            OCR для сканов PDF
+          </label>
+          <div className="inline-form">
+            <input
+              value={newPresetName}
+              onChange={(e) => setNewPresetName(e.target.value)}
+              placeholder="Имя своего пресета…"
+            />
+            <button onClick={handleSaveCustomPreset} disabled={!newPresetName.trim()}>
+              Сохранить пресет
+            </button>
+          </div>
         </div>
 
         {plan && firstFormat && (
@@ -218,7 +360,9 @@ export default function ConverterView({ incomingBatch }: ConverterViewProps) {
       <section className="card">
         <strong>Очередь файлов ({files.length})</strong>
         {files.length === 0 ? (
-          <p className="muted small">Список пуст — нажмите «+ Добавить файлы» или «+ Добавить папку».</p>
+          <p className="muted small">
+            Список пуст — нажмите «+ Добавить файлы», «+ Добавить папку» или перетащите файлы из Проводника.
+          </p>
         ) : (
           <div className="tool-list">
             {files.map((path) => {
