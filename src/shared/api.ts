@@ -20,12 +20,17 @@ export type FormatId =
   | "ico";
 
 export interface ToolInfo {
-  kind: "pdfium" | "libre_office" | "tesseract" | "pandoc";
+  kind: "pdfium" | "qpdf" | "libre_office" | "tesseract" | "pandoc";
   display_name: string;
   license: string;
   available: boolean;
   path: string | null;
   install_hint: string;
+}
+
+export interface LaunchPayload {
+  mode: "open_pdf" | "convert";
+  paths: string[];
 }
 
 export interface PlannedStep {
@@ -125,6 +130,12 @@ export interface BenchmarkReport {
 }
 
 export const api = {
+  takeLaunchPayload: () => invoke<LaunchPayload | null>("take_launch_payload"),
+  onLaunchFiles: (cb: (payload: LaunchPayload) => void): Promise<UnlistenFn> =>
+    listen<LaunchPayload>("app:launch-files", (e) => cb(e.payload)),
+  getContextMenuStatus: () => invoke<boolean>("get_context_menu_status"),
+  setContextMenuEnabled: (enabled: boolean) =>
+    invoke<boolean>("set_context_menu_enabled", { enabled }),
   detectTools: () => invoke<ToolInfo[]>("detect_tools"),
   listFormats: () => invoke<FormatId[]>("list_formats"),
   planConversion: (from: FormatId, to: FormatId) =>
@@ -146,6 +157,20 @@ export const api = {
     invoke<void>("pdf_apply_text_overlay", { input, output, spec }),
   pdfApplyImageOverlay: (input: string, output: string, spec: ImageOverlaySpec) =>
     invoke<void>("pdf_apply_image_overlay", { input, output, spec }),
+  pdfEncrypt: (
+    input: string,
+    output: string,
+    userPassword: string,
+    ownerPassword?: string
+  ) =>
+    invoke<string>("pdf_encrypt", {
+      input,
+      output,
+      userPassword,
+      ownerPassword: ownerPassword ?? null,
+    }),
+  pdfDecrypt: (input: string, output: string, password: string) =>
+    invoke<void>("pdf_decrypt", { input, output, password }),
   pdfFromImages: (inputs: string[], output: string) =>
     invoke<number>("pdf_from_images", { inputs, output }),
   pdfExportImages: (

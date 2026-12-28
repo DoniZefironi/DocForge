@@ -4,12 +4,19 @@ use docforge_convert::ConverterEngine;
 use docforge_core::JobManager;
 use docforge_pdf::PdfEngine;
 use docforge_tools::ToolRegistry;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{Mutex, RwLock};
 use tauri::http::{Response, StatusCode};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use uuid::Uuid;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LaunchPayload {
+    pub mode: String, // "open_pdf" | "convert"
+    pub paths: Vec<String>,
+}
 
 pub struct AppState {
     pub tools: ToolRegistry,
@@ -17,10 +24,11 @@ pub struct AppState {
     pub converter: ConverterEngine,
     pub jobs: JobManager,
     pub open_docs: RwLock<HashMap<String, PathBuf>>,
+    pub pending_launch: Mutex<Option<LaunchPayload>>,
 }
 
 impl AppState {
-    fn new() -> Self {
+    fn new(initial_launch: Option<LaunchPayload>) -> Self {
         let tools = ToolRegistry::new();
         let pdf = PdfEngine::new(tools.clone());
         Self {
@@ -29,6 +37,7 @@ impl AppState {
             converter: ConverterEngine::new(),
             jobs: JobManager::new(),
             open_docs: RwLock::new(HashMap::new()),
+            pending_launch: Mutex::new(initial_launch),
         }
     }
 
@@ -50,15 +59,60 @@ impl AppState {
     }
 }
 
+pub fn parse_cli_args(args: &[String]) -> Option<LaunchPayload> {
+    let mut convert_flag = false;
+    let mut paths = Vec::new();
+
+    for arg in args.iter().skip(1) {
+        if arg == "--convert" || arg == "-c" {
+            convert_flag = true;
+        } else if !arg.starts_with('-') {
+            let pb = PathBuf::from(arg);
+            if pb.exists() {
+                paths.push(pb.display().to_string());
+            }
+        }
+    }
+
+    if paths.is_empty() {
+        return None;
+    }
+
+    let single_pdf = !convert_flag
+        && paths.len() == 1
+        && paths[0].to_ascii_lowercase().ends_with(".pdf");
+
+    Some(LaunchPayload {
+        mode: if single_pdf {
+            "open_pdf".to_string()
+        } else {
+            "convert".to_string()
+        },
+        paths,
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::from_default_env())
         .try_init();
 
+    let startup_args: Vec<String> = std::env::args().collect();
+    let initial_launch = parse_cli_args(&startup_args);
+
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if let Some(window) = app.get_webview_window("main") {
+                let _ = window.unminimize();
+                let _ = window.set_focus();
+            }
+            if let Some(payload) = parse_cli_args(&args) {
+                let _ = app.emit("app:launch-files", payload);
+            }
+        }))
         .plugin(tauri_plugin_dialog::init())
-        .manage(AppState::new())
+        .manage(AppState::new(initial_launch))
         .register_uri_scheme_protocol("docforge", |ctx, request| {
             let state = ctx.app_handle().state::<AppState>();
             let uri_path = request.uri().path();
@@ -99,6 +153,7 @@ pub fn run() {
                 .unwrap()
         })
         .invoke_handler(tauri::generate_handler![
+            commands::take_launch_payload,
             commands::detect_tools,
             commands::list_formats,
             commands::plan_conversion,
@@ -112,10 +167,14 @@ pub fn run() {
             commands::pdf_update_metadata,
             commands::pdf_apply_text_overlay,
             commands::pdf_apply_image_overlay,
+            commands::pdf_encrypt,
+            commands::pdf_decrypt,
             commands::pdf_from_images,
             commands::pdf_export_images,
             commands::expand_conversion_inputs,
             commands::run_batch_convert,
+            commands::get_context_menu_status,
+            commands::set_context_menu_enabled,
             commands::run_pdf_benchmark,
             commands::get_cache_stats,
             commands::list_jobs,

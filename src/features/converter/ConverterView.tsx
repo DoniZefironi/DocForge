@@ -8,7 +8,11 @@ import {
   inferFormatFromPath,
 } from "../../shared/api";
 
-export default function ConverterView() {
+interface ConverterViewProps {
+  incomingBatch: { paths: string[]; seq: number } | null;
+}
+
+export default function ConverterView({ incomingBatch }: ConverterViewProps) {
   const [formats, setFormats] = useState<FormatId[]>([]);
   const [files, setFiles] = useState<string[]>([]);
   const [targetFormat, setTargetFormat] = useState<FormatId>("docx");
@@ -35,6 +39,12 @@ export default function ConverterView() {
       if (unlisten) unlisten();
     };
   }, []);
+
+  useEffect(() => {
+    if (incomingBatch && incomingBatch.paths.length > 0) {
+      addPaths(incomingBatch.paths);
+    }
+  }, [incomingBatch]);
 
   const firstFormat = files.length > 0 ? inferFormatFromPath(files[0]) : "pdf";
 

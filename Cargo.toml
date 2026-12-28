@@ -30,3 +30,5 @@ pdfium-render = "0.8"
 pulldown-cmark = "0.12"
 dirs = "5"
 zip = { version = "2", default-features = false, features = ["deflate"] }
+md-5 = "0.10"
+winreg = "0.56"

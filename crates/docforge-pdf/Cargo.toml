@@ -10,8 +10,11 @@ docforge-tools = { path = "../docforge-tools" }
 image.workspace = true
 lopdf.workspace = true
 lru.workspace = true
+md-5.workspace = true
 pdfium-render.workspace = true
 serde.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

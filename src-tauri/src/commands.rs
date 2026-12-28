@@ -1,15 +1,17 @@
-use crate::AppState;
+use crate::{AppState, LaunchPayload};
 use docforge_convert::{
     expand_input_paths, run_batch_conversion, BatchItemResult, ConversionPlan,
 };
 use docforge_core::{FormatId, JobId, JobSnapshot};
 use docforge_pdf::{
-    apply_image_overlay, apply_text_overlay, compress_pdf, images_to_pdf, merge_pdfs,
-    reorder_or_extract_pages, rotate_pages, update_metadata, CacheStats, CompressResult,
-    ImageOverlaySpec, PageSearchMatch, PdfDocumentMeta, PdfEngine, PdfMetadataPatch,
-    TextOverlaySpec,
+    apply_image_overlay, apply_text_overlay, compress_pdf, decrypt_pdf, encrypt_pdf, images_to_pdf,
+    merge_pdfs, reorder_or_extract_pages, rotate_pages, update_metadata, CacheStats,
+    CompressResult, ImageOverlaySpec, PageSearchMatch, PdfDocumentMeta, PdfEngine,
+    PdfMetadataPatch, TextOverlaySpec,
 };
-use docforge_tools::ToolInfo;
+use docforge_tools::{
+    is_context_menu_registered, register_context_menu, unregister_context_menu, ToolInfo,
+};
 use serde::Serialize;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -31,6 +33,15 @@ pub struct BenchmarkReport {
 pub struct OpenedPdf {
     pub doc_id: String,
     pub meta: PdfDocumentMeta,
+}
+
+#[tauri::command]
+pub fn take_launch_payload(state: State<'_, AppState>) -> Option<LaunchPayload> {
+    state
+        .pending_launch
+        .lock()
+        .expect("pending_launch lock poisoned")
+        .take()
 }
 
 #[tauri::command]
@@ -164,6 +175,59 @@ pub fn pdf_apply_image_overlay(
     apply_image_overlay(&PathBuf::from(input), &out_pb, &spec).map_err(|e| e.to_string())?;
     state.pdf.invalidate_cache(&out_pb);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn pdf_encrypt(
+    input: String,
+    output: String,
+    user_password: String,
+    owner_password: Option<String>,
+    state: State<'_, AppState>,
+) -> Result<String, String> {
+    let out_pb = PathBuf::from(&output);
+    let scheme = encrypt_pdf(
+        &PathBuf::from(input),
+        &out_pb,
+        &user_password,
+        owner_password.as_deref(),
+        &state.tools,
+    )
+    .await
+    .map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(scheme)
+}
+
+#[tauri::command]
+pub async fn pdf_decrypt(
+    input: String,
+    output: String,
+    password: String,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let out_pb = PathBuf::from(&output);
+    decrypt_pdf(&PathBuf::from(input), &out_pb, &password, &state.tools)
+        .await
+        .map_err(|e| e.to_string())?;
+    state.pdf.invalidate_cache(&out_pb);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_context_menu_status() -> bool {
+    is_context_menu_registered()
+}
+
+#[tauri::command]
+pub fn set_context_menu_enabled(enabled: bool) -> Result<bool, String> {
+    if enabled {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        register_context_menu(&exe).map_err(|e| e.to_string())?;
+    } else {
+        unregister_context_menu().map_err(|e| e.to_string())?;
+    }
+    Ok(is_context_menu_registered())
 }
 
 #[tauri::command]

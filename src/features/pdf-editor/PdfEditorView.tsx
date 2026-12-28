@@ -1,7 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { api, dialogs, formatBytes, OpenedPdf, PageSearchMatch } from "../../shared/api";
 
-export default function PdfEditorView() {
+interface PdfEditorViewProps {
+  incomingPdf: { path: string; seq: number } | null;
+}
+
+export default function PdfEditorView({ incomingPdf }: PdfEditorViewProps) {
   const [doc, setDoc] = useState<OpenedPdf | null>(null);
   const [pageOrder, setPageOrder] = useState<number[]>([]);
   const [undoStack, setUndoStack] = useState<number[][]>([]);
@@ -16,9 +20,16 @@ export default function PdfEditorView() {
   const [watermarkAll, setWatermarkAll] = useState(true);
   const [metaTitle, setMetaTitle] = useState("");
   const [metaAuthor, setMetaAuthor] = useState("");
+  const [pdfPassword, setPdfPassword] = useState("");
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (incomingPdf?.path) {
+      openPath(incomingPdf.path);
+    }
+  }, [incomingPdf]);
 
   const openPath = async (path: string) => {
     setBusy(true);
@@ -223,6 +234,49 @@ export default function PdfEditorView() {
         author: metaAuthor,
       });
       setStatusMsg(`Метаданные обновлены → ${out}`);
+      await openPath(out);
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleEncrypt = async () => {
+    if (!doc || !pdfPassword) {
+      setErrorMsg("Введите пароль для защиты PDF.");
+      return;
+    }
+    const out = await dialogs.savePdf("protected.pdf");
+    if (!out) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      const scheme = await api.pdfEncrypt(doc.meta.path, out, pdfPassword);
+      setStatusMsg(`Пароль установлен (${scheme}) → ${out}`);
+      setPdfPassword("");
+    } catch (e) {
+      setErrorMsg(String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleDecrypt = async (sourcePath?: string) => {
+    const targetInput = sourcePath ?? doc?.meta.path ?? (await dialogs.pickPdf());
+    if (!targetInput) return;
+    if (!pdfPassword) {
+      setErrorMsg("Введите текущий пароль PDF в поле «Пароль» перед снятием защиты.");
+      return;
+    }
+    const out = await dialogs.savePdf("unlocked.pdf");
+    if (!out) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await api.pdfDecrypt(targetInput, out, pdfPassword);
+      setStatusMsg(`Пароль снят → ${out}`);
+      setPdfPassword("");
       await openPath(out);
     } catch (e) {
       setErrorMsg(String(e));
@@ -475,6 +529,24 @@ export default function PdfEditorView() {
                 </button>
                 <button onClick={handleImageOverlay} disabled={busy}>
                   + Картинка/Подпись
+                </button>
+              </div>
+            </div>
+
+            <div className="inspector-block">
+              <strong>Защита паролем</strong>
+              <input
+                type="password"
+                value={pdfPassword}
+                onChange={(e) => setPdfPassword(e.target.value)}
+                placeholder="Пароль PDF"
+              />
+              <div className="btn-grid">
+                <button onClick={handleEncrypt} disabled={busy}>
+                  Установить…
+                </button>
+                <button onClick={() => handleDecrypt(doc.meta.path)} disabled={busy}>
+                  Снять пароль…
                 </button>
               </div>
             </div>

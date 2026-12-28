@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 #[serde(rename_all = "snake_case")]
 pub enum ExternalToolKind {
     Pdfium,
+    Qpdf,
     LibreOffice,
     Tesseract,
     Pandoc,
@@ -55,6 +56,11 @@ impl ToolRegistry {
                 "Apache-2.0 / BSD-3-Clause",
                 "Поместите pdfium.dll рядом с docforge.exe или в %LOCALAPPDATA%\\DocForge\\tools\\pdfium\\pdfium.dll",
             ),
+            ExternalToolKind::Qpdf => (
+                "qpdf (AES-256 шифрование и оптимизация PDF)",
+                "Apache-2.0 (внешний процесс)",
+                "Опционально: winget install QPDF.QPDF (без него используется встроенное 128-битное шифрование)",
+            ),
             ExternalToolKind::LibreOffice => (
                 "LibreOffice (конвертация DOC/DOCX/RTF/ODT)",
                 "MPL-2.0 (внешний процесс)",
@@ -85,6 +91,7 @@ impl ToolRegistry {
     pub fn detect_all(&self) -> Vec<ToolInfo> {
         [
             ExternalToolKind::Pdfium,
+            ExternalToolKind::Qpdf,
             ExternalToolKind::LibreOffice,
             ExternalToolKind::Tesseract,
             ExternalToolKind::Pandoc,
@@ -102,6 +109,9 @@ impl ToolRegistry {
                 ExternalToolKind::Pdfium => {
                     candidates.push(tools_dir.join("pdfium").join("pdfium.dll"));
                     candidates.push(tools_dir.join("pdfium.dll"));
+                }
+                ExternalToolKind::Qpdf => {
+                    candidates.push(tools_dir.join("qpdf").join("bin").join("qpdf.exe"));
                 }
                 ExternalToolKind::LibreOffice => {
                     candidates.push(tools_dir.join("libreoffice").join("program").join("soffice.exe"));
@@ -141,6 +151,9 @@ impl ToolRegistry {
             ExternalToolKind::Pandoc => {
                 candidates.push(PathBuf::from(r"C:\Program Files\Pandoc\pandoc.exe"));
             }
+            ExternalToolKind::Qpdf => {
+                candidates.push(PathBuf::from(r"C:\Program Files\qpdf\bin\qpdf.exe"));
+            }
             ExternalToolKind::Pdfium => {}
         }
 
@@ -152,6 +165,7 @@ impl ToolRegistry {
 
         let bin_name = match kind {
             ExternalToolKind::Pdfium => return None,
+            ExternalToolKind::Qpdf => if cfg!(windows) { "qpdf.exe" } else { "qpdf" },
             ExternalToolKind::LibreOffice => if cfg!(windows) { "soffice.exe" } else { "soffice" },
             ExternalToolKind::Tesseract => if cfg!(windows) { "tesseract.exe" } else { "tesseract" },
             ExternalToolKind::Pandoc => if cfg!(windows) { "pandoc.exe" } else { "pandoc" },
