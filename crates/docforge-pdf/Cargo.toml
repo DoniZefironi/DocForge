@@ -1,0 +1,17 @@
+[package]
+name = "docforge-pdf"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+docforge-core = { path = "../docforge-core" }
+docforge-tools = { path = "../docforge-tools" }
+image.workspace = true
+lopdf.workspace = true
+lru.workspace = true
+pdfium-render.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

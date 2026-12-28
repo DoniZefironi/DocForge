@@ -1,0 +1,31 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/docforge-core",
+    "crates/docforge-tools",
+    "crates/docforge-pdf",
+    "crates/docforge-convert",
+    "src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+
+[workspace.dependencies]
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "sync", "time", "fs"] }
+tokio-util = "0.7"
+uuid = { version = "1", features = ["v4", "serde"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tempfile = "3"
+lru = "0.12"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff", "ico"] }
+lopdf = "0.35"
+pdfium-render = "0.8"
+pulldown-cmark = "0.12"
+dirs = "5"
